@@ -4,9 +4,10 @@ Optional backend server for advanced server-side features.
 
 ## Important
 
-For the current production setup, booking data is saved directly from `booking.html`
-to a Google Apps Script Web App, so this backend is **not required** for the current booking flow.
-Use this backend only if you need private server-side integrations.
+PayMongo checkout and payment status updates use this backend. Before sending a guest to
+PayMongo checkout, the backend confirms that each booking row was saved to the Google
+Apps Script Web App. The frontend and backend must use the same Google Apps Script
+deployment and the backend must be configured with the deployed frontend origin.
 
 ## Setup
 
@@ -60,13 +61,40 @@ Content-Type: application/json
 }
 ```
 
+### Save PayMongo Booking Row
+```
+POST /api/paymongo/save-booking
+Content-Type: application/json
+
+{
+  "firstName": "Juan",
+  "lastName": "Dela Cruz",
+  "paymongoTransactionId": "cs_...",
+  "paymentStatus": "Pending"
+}
+```
+
+The checkout flow calls this endpoint for each guest row and only redirects to
+PayMongo after Google Apps Script confirms each save.
+
+If the guest retries checkout with unchanged booking details while the sheet row
+is still Pending, the existing row is reused with the new checkout ID. Changed
+booking details create a new row. Prior checkout IDs are retained so delayed
+payment webhooks can still be matched to the same booking.
+
+In the `Bookings` sheet, the retry logic stores checkout ID history in column
+AV and the booking fingerprint in column AW. The column mapping is implemented
+in the Google Apps Script file, not in this Node.js server; this server forwards
+the fingerprint and guest count to Apps Script and returns whether a row was
+reused.
+
 **Response:**
 ```json
 {
   "success": true,
-  "message": "Booking saved successfully",
-  "timestamp": "2026-01-20T...",
-  "sheetUpdated": true
+  "saved": true,
+  "row": 5,
+  "reused": true
 }
 ```
 

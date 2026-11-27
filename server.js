@@ -189,16 +189,31 @@ async function saveBookingToSheet(bookingData) {
         paymentFee: bookingData.paymentFee,
         totalPrice: bookingData.totalPrice,
         birthday: bookingData.birthday,
-        nationality: bookingData.nationality
+        nationality: bookingData.nationality,
+        additionalGuests: bookingData.additionalGuests,
+        guestType: bookingData.guestType,
+        guestNumber: bookingData.guestNumber,
+        marker: bookingData.marker,
+        receivedAmount: bookingData.receivedAmount,
+        paymongoTransactionId: bookingData.paymongoTransactionId,
+        paymentStatus: bookingData.paymentStatus,
+        bookingFingerprint: bookingData.bookingFingerprint,
+        bookingGuestCount: bookingData.bookingGuestCount
       })
     });
 
+    if (!response.ok) {
+      const errorText = await response.text();
+      console.error(`❌ Booking save failed with HTTP ${response.status}:`, errorText);
+      return false;
+    }
+
     const result = await response.json();
     
-    if (result.success && result.saved) {
+    if (result.saved && (result.success || result.status === 'success')) {
       console.log(`✅ Booking saved successfully!`);
       console.log(`   Guest: ${bookingData.firstName} ${bookingData.lastName}`);
-      return true;
+      return result;
     } else {
       console.error(`❌ Booking save failed:`, result.error || 'Unknown error');
       return false;
@@ -257,6 +272,34 @@ app.post('/save-booking', async (req, res) => {
       error: error.message
     });
   }
+});
+
+// Persist a PayMongo booking row before redirecting the guest to checkout.
+app.post('/api/paymongo/save-booking', async (req, res) => {
+  const bookingData = req.body;
+
+  if (!bookingData.paymongoTransactionId || !bookingData.paymentStatus ||
+      !bookingData.firstName || !bookingData.lastName) {
+    return res.status(400).json({
+      success: false,
+      error: 'Missing required PayMongo booking fields'
+    });
+  }
+
+  const saveResult = await saveBookingToSheet(bookingData);
+  if (!saveResult) {
+    return res.status(502).json({
+      success: false,
+      error: 'Google Sheets did not confirm the booking row was saved'
+    });
+  }
+
+  return res.json({
+    success: true,
+    saved: true,
+    row: saveResult.row,
+    reused: saveResult.reused === true
+  });
 });
 
 // ================= PAYMONGO ENDPOINTS =================
@@ -422,14 +465,20 @@ app.post('/api/paymongo/verify-payment', async (req, res) => {
 
 // Update sheet status by checkoutId — frontend fallback in case webhook is delayed
 app.post('/api/paymongo/update-sheet-status', async (req, res) => {
-  const { checkoutId, transactionId, receivedAmount, paymentStatus } = req.body;
+  const { checkoutId, transactionId, receivedAmount, paymentStatus, bookingMetadata } = req.body;
 
   if (!checkoutId) {
     return res.status(400).json({ success: false, error: 'Missing checkoutId' });
   }
 
   try {
-    const updated = await updatePaymentByCheckoutId(checkoutId, transactionId, receivedAmount, paymentStatus);
+    const updated = await updatePaymentByCheckoutId(
+      checkoutId,
+      transactionId,
+      receivedAmount,
+      paymentStatus,
+      bookingMetadata
+    );
     res.json({ success: updated });
   } catch (error) {
     console.error('❌ update-sheet-status error:', error.message);
@@ -596,7 +645,7 @@ async function sendConfirmationEmailFromWebhook(bookingData, transactionId, rece
 }
 
 // Update Google Sheet by checkoutId — replaces checkoutId with real transactionId and sets status
-async function updatePaymentByCheckoutId(checkoutId, transactionId, receivedAmount, newStatus) {
+async function updatePaymentByCheckoutId(checkoutId, transactionId, receivedAmount, newStatus, bookingMetadata = {}) {
   try {
     console.log(`📋 Updating Google Sheet: checkout ${checkoutId} → txn ${transactionId}, status ${newStatus}`);
 
@@ -609,15 +658,17 @@ async function updatePaymentByCheckoutId(checkoutId, transactionId, receivedAmou
         transactionId: transactionId,
         receivedAmount: receivedAmount,
         paymentStatus: newStatus,
+        bookingMetadata: bookingMetadata,
       }),
     });
 
     const result = await response.json();
-    if (result.success || result.status === 'success') {
-      console.log(`✅ Sheet updated: ${checkoutId} → ${transactionId} (${newStatus}) — rows: ${result.updatedRows || 0}`);
+    if ((result.success || result.status === 'success') && result.updatedRows > 0) {
+      const matchMethod = result.matchedBy === 'booking_metadata' ? ' (matched by booking details)' : '';
+      console.log(`✅ Sheet updated: ${checkoutId} → ${transactionId} (${newStatus}) — rows: ${result.updatedRows}${matchMethod}`);
       return true;
     } else {
-      console.error('❌ Sheet update failed:', result.error || result.message);
+      console.error('❌ Sheet update failed:', result.error || result.message || `No matching booking row for checkout ${checkoutId}`);
       return false;
     }
   } catch (error) {
@@ -674,7 +725,7 @@ function mapPayMongoEventToPaymentStatus(eventType) {
 }
 
 // Update Google Sheet payment status via Apps Script
-async function updatePaymentStatusInSheet(transactionId, newStatus, eventType, eventDetails) {
+async function updatePaymentStatusInSheet(transactionId, newStatus, eventType, eventDetails, bookingMetadata = {}, receivedAmount = '') {
   try {
     console.log(`📋 Updating Google Sheet: Transaction ${transactionId} → ${newStatus}`);
 
@@ -687,15 +738,18 @@ async function updatePaymentStatusInSheet(transactionId, newStatus, eventType, e
         paymentStatus: newStatus,
         eventType: eventType,
         eventDetails: eventDetails,
+        bookingMetadata: bookingMetadata,
+        receivedAmount: receivedAmount,
       }),
     });
 
     const result = await response.json();
-    if (result.success || result.status === 'success') {
-      console.log(`✅ Sheet updated: ${transactionId} → ${newStatus} (rows: ${result.updatedRows || 0})`);
+    if ((result.success || result.status === 'success') && result.updatedRows > 0) {
+      const matchMethod = result.matchedBy === 'booking_metadata' ? ' (matched by booking details)' : '';
+      console.log(`✅ Sheet updated: ${transactionId} → ${newStatus} (rows: ${result.updatedRows})${matchMethod}`);
       return true;
     } else {
-      console.error('❌ Sheet update failed:', result.error || result.message);
+      console.error('❌ Sheet update failed:', result.error || result.message || `No matching booking row for transaction ${transactionId}`);
       return false;
     }
   } catch (error) {
@@ -815,9 +869,9 @@ async function handlePayMongoWebhook(req, res) {
 
     // Update Google Sheet — find by checkoutId and set real transactionId + status
     if (checkoutId) {
-      await updatePaymentByCheckoutId(checkoutId, transactionId, receivedAmount, newStatus);
+      await updatePaymentByCheckoutId(checkoutId, transactionId, receivedAmount, newStatus, metadata);
     } else if (transactionId) {
-      await updatePaymentStatusInSheet(transactionId, newStatus, eventType, eventDetails);
+      await updatePaymentStatusInSheet(transactionId, newStatus, eventType, eventDetails, metadata, receivedAmount);
     }
 
     // Send confirmation email on successful payment
