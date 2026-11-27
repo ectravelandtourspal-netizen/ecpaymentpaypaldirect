@@ -77,16 +77,27 @@ Content-Type: application/json
 The checkout flow calls this endpoint for each guest row and only redirects to
 PayMongo after Google Apps Script confirms each save.
 
-If the guest retries checkout with unchanged booking details while the sheet row
-is still Pending, the existing row is reused with the new checkout ID. Changed
-booking details create a new row. Prior checkout IDs are retained so delayed
-payment webhooks can still be matched to the same booking.
+The browser keeps one booking ID across checkout retries. If the guest edits the
+booking before paying, Apps Script updates the existing pending booking rows
+instead of creating another booking. Each checkout ID is retained so a delayed
+payment event from an earlier checkout can still be routed to the current booking.
+New booking IDs remain separate even when they use the same email address.
 
 In the `Bookings` sheet, the retry logic stores checkout ID history in column
 AV and the booking fingerprint in column AW. The column mapping is implemented
 in the Google Apps Script file, not in this Node.js server; this server forwards
 the fingerprint and guest count to Apps Script and returns whether a row was
 reused.
+
+Paid or payment-review bookings cannot be silently edited. When the paid amount
+does not match the latest saved booking amount, Apps Script marks the booking
+`Payment Review`; older duplicate groups associated with the same payment are
+marked `Duplicate - Review` rather than also appearing Paid.
+
+Deploy changes to all three pieces together: the Apps Script Web App, this
+backend, and the static frontend. Updating an existing Apps Script deployment
+with a new version keeps its `/exec` URL; if that URL changes, update
+`GOOGLE_APPS_SCRIPT_URL` in `server.js` as well.
 
 **Response:**
 ```json
