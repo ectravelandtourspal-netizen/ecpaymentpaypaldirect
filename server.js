@@ -23,7 +23,7 @@ app.use(cors({
 }));
 
 // Google Apps Script Web App URL for updating Google Sheet
-const GOOGLE_APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbzMRGcupMkfPF1s76W8wek9B-GvvjsJyf7TSkuhcBsifMR4hygOdvD_1fkFALnTd9g/exec';
+const GOOGLE_APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbx61cMxK7_rvqQiNcHVxaZeku_GHvpNjoWjMKx5QBwPiinws1sCh8y3zGlTdd58rw-P/exec';
 
 // ================= PAYMONGO CONFIGURATION =================
 const PAYMONGO_SECRET_KEY = process.env.PAYMONGO_SECRET_KEY;
